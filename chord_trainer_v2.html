@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>Chord Trainer 2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101114;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh}
+.app{max-width:540px;margin:auto;padding:22px 18px 34px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}
+h1{font-size:28px;margin:0}.sub{color:#9b9da5;font-size:14px;margin-top:4px}.card{background:#191b20;border:1px solid #292c34;border-radius:24px;padding:22px;margin-bottom:15px;box-shadow:0 10px 30px #0002}
+.label{color:#9b9da5;text-transform:uppercase;letter-spacing:1.5px;font-size:12px;font-weight:700}.chord{font-size:72px;font-weight:800;text-align:center;margin:8px 0 16px}
+button{border:0;border-radius:14px;padding:13px 16px;font-size:16px;font-weight:750;cursor:pointer}.primary{background:#fff;color:#111;width:100%}.secondary{background:#292c34;color:#fff;width:100%}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mic{margin-top:10px}.status{text-align:center;font-weight:700;margin-top:14px}.hint{text-align:center;color:#989aa2;font-size:13px;margin-top:7px;line-height:1.4}
+.meter{height:9px;background:#292c34;border-radius:99px;overflow:hidden;margin-top:15px}.meter div{height:100%;width:0%;background:#f5f5f7;transition:width .1s}
+.fretboard{position:relative;width:250px;height:225px;margin:0 auto}.diagram{display:flex;justify-content:center}.string{position:absolute;top:0;bottom:0;width:2px;background:#aaa}.fret{position:absolute;left:0;right:0;height:2px;background:#777}.nut{height:8px!important;background:#eee!important}.dot{position:absolute;width:25px;height:25px;border-radius:50%;background:#f5f5f7;color:#111;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;transform:translate(-50%,-50%)}.open,.muted{position:absolute;transform:translateX(-50%);top:-14px}.open{color:#aaa}.muted{color:#ff7777;font-weight:800}
+.row{display:flex;justify-content:space-between;align-items:center;margin:13px 0}.row span{color:#b8bac2}select{background:#292c34;color:#fff;border:0;border-radius:10px;padding:9px 12px;font-size:15px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.stat{background:#22242a;border-radius:15px;padding:14px 8px;text-align:center}.num{font-size:22px;font-weight:800}.small{color:#989aa2;font-size:11px;margin-top:3px}
+.good{color:#8fe0a5}.bad{color:#ff9a9a}.neutral{color:#ddd}
+footer{text-align:center;color:#777a83;font-size:12px;margin-top:17px}
+</style>
+</head>
+<body>
+<div class="app">
+<header><div><h1>Chord Trainer 🎸</h1><div class="sub">Version 2 • Listen & check</div></div></header>
+
+<div class="card">
+<div class="label">Play this chord</div><div class="chord" id="chord">G</div><div class="diagram" id="diagram"></div>
+</div>
+
+<div class="card">
+<div class="label">Microphone checker</div>
+<div class="controls mic"><button class="primary" id="micBtn">🎙️ Start listening</button><button class="secondary" id="nextBtn">Next chord</button></div>
+<div class="status neutral" id="status">Microphone off</div>
+<div class="hint" id="hint">Play one clear strum. The app analyzes the notes it hears and estimates whether they match the target chord.</div>
+<div class="meter"><div id="meter"></div></div>
+</div>
+
+<div class="card">
+<div class="label">Practice</div>
+<div class="row"><span>Time per chord</span><select id="duration"><option value="15">15 sec</option><option value="30" selected>30 sec</option><option value="45">45 sec</option><option value="60">60 sec</option></select></div>
+<div class="controls"><button class="primary" id="start">Start timer</button><button class="secondary" id="reset">Reset</button></div>
+</div>
+
+<div class="card">
+<div class="label">Session</div>
+<div class="stats">
+<div class="stat"><div class="num" id="correct">0</div><div class="small">Correct</div></div>
+<div class="stat"><div class="num" id="attempts">0</div><div class="small">Checks</div></div>
+<div class="stat"><div class="num" id="time">0:00</div><div class="small">Time</div></div>
+</div></div>
+<footer>Best results come from a quiet room and one clean strum at a time.</footer>
+</div>
+
+<script>
+const CHORDS={
+A:["x02220"],Am:["x02210"],C:["x32010"],D:["xx0232"],Dm:["xx0231"],E:["022100"],Em:["022000"],F:["133211"],G:["320003"],
+A7:["x02020"],D7:["xx0212"],E7:["020100"],G7:["320001"],Cmaj7:["x32000"],Dsus2:["xx0230"]
+};
+const NOTE_NAMES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const CHORD_NOTES={
+A:["A","C#","E"],Am:["A","C","E"],C:["C","E","G"],D:["D","F#","A"],Dm:["D","F","A"],E:["E","G#","B"],Em:["E","G","B"],
+F:["F","A","C"],G:["G","B","D"],A7:["A","C#","E","G"],D7:["D","F#","A","C"],E7:["E","G#","B","D"],G7:["G","B","D","F"],Cmaj7:["C","E","G","B"],Dsus2:["D","E","A"]
+};
+let current="G", audioCtx=null, analyser=null, source=null, stream=null, raf=null, listening=false;
+let correct=0,attempts=0,elapsed=0,timerInt=null;
+
+function render(){
+ document.getElementById("chord").textContent=current; const wrap=document.createElement("div");wrap.className="fretboard";
+ for(let i=0;i<6;i++){let s=document.createElement("div");s.className="string";s.style.left=(i*20)+"%";wrap.appendChild(s)}
+ for(let i=0;i<6;i++){let f=document.createElement("div");f.className="fret"+(i===0?" nut":"");f.style.top=(i*20)+"%";wrap.appendChild(f)}
+ CHORDS[current][0].split("").map(x=>x==="x"?-1:+x).forEach((v,i)=>{let x=i*20;
+  if(v===0){let e=document.createElement("div");e.className="open";e.textContent="○";e.style.left=x+"%";wrap.appendChild(e)}
+  else if(v<0){let e=document.createElement("div");e.className="muted";e.textContent="×";e.style.left=x+"%";wrap.appendChild(e)}
+  else{let e=document.createElement("div");e.className="dot";e.textContent=v;e.style.left=x+"%";e.style.top=((v-.5)*20)+"%";wrap.appendChild(e)}
+ });
+ const d=document.getElementById("diagram");d.innerHTML="";d.appendChild(wrap);
+}
+function nextChord(){const keys=Object.keys(CHORDS).filter(x=>x!==current);current=keys[Math.floor(Math.random()*keys.length)];render();setStatus("Ready for "+current,"neutral");}
+function setStatus(t,c){const e=document.getElementById("status");e.textContent=t;e.className="status "+c}
+function freqToNote(f){if(!f||f<70||f>1100)return null;let midi=Math.round(69+12*Math.log2(f/440));return NOTE_NAMES[(midi%12+12)%12]}
+function detectPitch(buf,sr){
+ let rms=Math.sqrt(buf.reduce((s,x)=>s+x*x,0)/buf.length); if(rms<0.018)return null;
+ let best=0,bestCorr=0;
+ for(let lag=Math.floor(sr/1000);lag<=Math.floor(sr/70);lag++){
+   let corr=0;for(let i=0;i<buf.length-lag;i+=2)corr+=buf[i]*buf[i+lag];
+   if(corr>bestCorr){bestCorr=corr;best=lag}
+ }
+ return best?sr/best:null;
+}
+function listenLoop(){
+ if(!listening)return; const buf=new Float32Array(analyser.fftSize);analyser.getFloatTimeDomainData(buf);
+ const f=detectPitch(buf,audioCtx.sampleRate); const n=freqToNote(f); if(n){document.getElementById("meter").style.width=Math.min(100,Math.round(Math.abs(f)/1000*100))+"%"; checkNote(n)}
+ raf=requestAnimationFrame(listenLoop);
+}
+let noteBuffer=[],lastCheck=0;
+function checkNote(note){
+ const now=performance.now(); if(now-lastCheck<120)return; lastCheck=now;
+ noteBuffer.push(note);if(noteBuffer.length>12)noteBuffer.shift();
+ const target=new Set(CHORD_NOTES[current]); const hits=new Set(noteBuffer.filter(n=>target.has(n)));
+ if(hits.size>=Math.min(2,target.size)){attempts++;document.getElementById("attempts").textContent=attempts;correct++;document.getElementById("correct").textContent=correct;setStatus("✓ Sounds like "+current+"!","good");noteBuffer=[]}
+ else if(noteBuffer.length>=8 && hits.size===0){attempts++;document.getElementById("attempts").textContent=attempts;setStatus("Not a strong match — try another clean strum.","bad");noteBuffer=[]}
+}
+async function toggleMic(){
+ if(listening){stopMic();return}
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  audioCtx=new (window.AudioContext||window.webkitAudioContext)();source=audioCtx.createMediaStreamSource(stream);analyser=audioCtx.createAnalyser();analyser.fftSize=4096;source.connect(analyser);
+  listening=true;document.getElementById("micBtn").textContent="⏹ Stop listening";setStatus("Listening… play "+current,"neutral");listenLoop();
+ }catch(e){setStatus("Microphone permission was denied or unavailable.","bad");}
+}
+function stopMic(){listening=false;if(raf)cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());if(audioCtx)audioCtx.close();document.getElementById("micBtn").textContent="🎙️ Start listening";setStatus("Microphone off","neutral");document.getElementById("meter").style.width="0%"}
+function startTimer(){
+ if(timerInt){clearInterval(timerInt);timerInt=null;document.getElementById("start").textContent="Start timer";return}
+ document.getElementById("start").textContent="Pause";timerInt=setInterval(()=>{elapsed++;let m=Math.floor(elapsed/60),s=String(elapsed%60).padStart(2,"0");document.getElementById("time").textContent=m+":"+s},1000)
+}
+function reset(){if(timerInt){clearInterval(timerInt);timerInt=null}elapsed=correct=attempts=0;document.getElementById("time").textContent="0:00";document.getElementById("correct").textContent="0";document.getElementById("attempts").textContent="0";document.getElementById("start").textContent="Start timer";current="G";render();setStatus("Ready for G","neutral")}
+document.getElementById("micBtn").onclick=toggleMic;document.getElementById("nextBtn").onclick=nextChord;document.getElementById("start").onclick=startTimer;document.getElementById("reset").onclick=reset;render();
+</script>
+</body></html>
